@@ -1,0 +1,193 @@
+"""
+Random Password Generator
+------------------------
+A secure, easy-to-use command-line password generator suitable for uploading to GitHub.
+
+Features:
+- Uses Python's `secrets` (cryptographically secure RNG) for generating passwords.
+- Options to include/exclude uppercase, lowercase, digits, and symbols.
+- Option to avoid ambiguous characters (like 'O', '0', 'l', '1').
+- Optionally copies generated password to clipboard if `pyperclip` is installed.
+- Provides sensible defaults (length=16, includes all character types except ambiguous removal).
+
+Usage examples:
+# basic (default) - prints a 16-character password
+python random_password_generator.py
+
+# specify length
+python random_password_generator.py --length 24
+
+# exclude symbols
+python random_password_generator.py --no-symbols
+
+# avoid ambiguous chars and copy to clipboard (if pyperclip is installed)
+python random_password_generator.py --avoid-ambiguous --copy
+
+
+To upload to GitHub:
+1. Create a new repository on GitHub.
+2. Add this script file and (optionally) a README.md and LICENSE.
+3. Commit and push.
+
+License: MIT
+"""
+
+from __future__ import annotations
+
+import argparse
+import string
+import sys
+from typing import List
+
+try:
+    import pyperclip
+    _HAS_PYPERCLIP = True
+except Exception:
+    _HAS_PYPERCLIP = False
+
+import secrets
+
+# Characters commonly considered ambiguous that some systems/users prefer to avoid
+_AMBIGUOUS = set('Il1O0`\"')  # include a few common ones; backslash and quote to be safe
+
+SYMBOLS = '!"#$%&' + "'()*+,-./:;<=>?@[\\]^_{|}~"  # a broad set of printable symbols
+
+
+def build_charset(use_upper: bool, use_lower: bool, use_digits: bool, use_symbols: bool, avoid_ambiguous: bool) -> str:
+    """Return a string containing the allowed characters based on options."""
+    chars: List[str] = []
+    if use_upper:
+        chars.append(string.ascii_uppercase)
+    if use_lower:
+        chars.append(string.ascii_lowercase)
+    if use_digits:
+        chars.append(string.digits)
+    if use_symbols:
+        chars.append(SYMBOLS)
+
+    if not chars:
+        raise ValueError('At least one character set must be enabled.')
+
+    charset = ''.join(chars)
+
+    if avoid_ambiguous:
+        charset = ''.join([c for c in charset if c not in _AMBIGUOUS])
+
+    if not charset:
+        raise ValueError('Charset is empty after applying options. Try disabling "avoid_ambiguous" or enabling another set.')
+
+    return charset
+
+
+def generate_password(length: int = 16, use_upper: bool = True, use_lower: bool = True, use_digits: bool = True, use_symbols: bool = True, avoid_ambiguous: bool = False) -> str:
+    """Generate a secure password and guarantee at least one character from each selected category is present.
+
+    The algorithm:
+    - Build the allowed charset.
+    - Ensure inclusion of at least one character from each enabled category (for better policy compliance).
+    - Fill the rest with secure random choices from the charset.
+    - Shuffle the result and return as a string.
+    """
+    if length <= 0:
+        raise ValueError('Password length must be a positive integer.')
+
+    # Build category-specific pools so we can guarantee at least one from each selected category
+    pools = []
+    if use_upper:
+        pool = string.ascii_uppercase
+        if avoid_ambiguous:
+            pool = ''.join([c for c in pool if c not in _AMBIGUOUS])
+        if pool:
+            pools.append(pool)
+    if use_lower:
+        pool = string.ascii_lowercase
+        if avoid_ambiguous:
+            pool = ''.join([c for c in pool if c not in _AMBIGUOUS])
+        if pool:
+            pools.append(pool)
+    if use_digits:
+        pool = string.digits
+        if avoid_ambiguous:
+            pool = ''.join([c for c in pool if c not in _AMBIGUOUS])
+        if pool:
+            pools.append(pool)
+    if use_symbols:
+        pool = SYMBOLS
+        if avoid_ambiguous:
+            pool = ''.join([c for c in pool if c not in _AMBIGUOUS])
+        if pool:
+            pools.append(pool)
+
+    if not pools:
+        raise ValueError('No character pools available. Enable at least one character type.')
+
+    if length < len(pools):
+        raise ValueError(f'Length {length} is too small to include at least one character from each of the {len(pools)} selected categories.')
+
+    # Start with guaranteed characters (one from each pool)
+    password_chars: List[str] = [secrets.choice(pool) for pool in pools]
+
+    # Remaining characters chosen from the full charset
+    full_charset = build_charset(use_upper, use_lower, use_digits, use_symbols, avoid_ambiguous)
+
+    for _ in range(length - len(password_chars)):
+        password_chars.append(secrets.choice(full_charset))
+
+    # Shuffle securely
+    secrets.SystemRandom().shuffle(password_chars)
+
+    return ''.join(password_chars)
+
+
+def parse_args(argv: List[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description='Secure Random Password Generator')
+    parser.add_argument('-l', '--length', type=int, default=16, help='Password length (default: 16)')
+
+    # By default include everything; user can turn off parts
+    parser.add_argument('--no-upper', action='store_true', help='Exclude uppercase letters')
+    parser.add_argument('--no-lower', action='store_true', help='Exclude lowercase letters')
+    parser.add_argument('--no-digits', action='store_true', help='Exclude digits')
+    parser.add_argument('--no-symbols', action='store_true', help='Exclude symbols')
+
+    parser.add_argument('--avoid-ambiguous', action='store_true', help='Avoid ambiguous characters like O, 0, l, 1')
+    parser.add_argument('--copy', action='store_true', help='Copy password to clipboard (requires pyperclip)')
+    parser.add_argument('--count', type=int, default=1, help='Generate multiple passwords (default: 1)')
+
+    return parser.parse_args(argv)
+
+
+def main(argv: List[str] | None = None) -> int:
+    args = parse_args(argv)
+
+    use_upper = not args.no_upper
+    use_lower = not args.no_lower
+    use_digits = not args.no_digits
+    use_symbols = not args.no_symbols
+
+    try:
+        results = [generate_password(length=args.length, use_upper=use_upper, use_lower=use_lower, use_digits=use_digits, use_symbols=use_symbols, avoid_ambiguous=args.avoid_ambiguous) for _ in range(max(1, args.count))]
+    except ValueError as e:
+        print(f'Error: {e}', file=sys.stderr)
+        return 2
+
+    for i, pwd in enumerate(results, start=1):
+        if len(results) > 1:
+            print(f'Password {i}: {pwd}')
+        else:
+            print(pwd)
+
+    if args.copy:
+        if not _HAS_PYPERCLIP:
+            print('\nNote: pyperclip is not installed. Install it with `pip install pyperclip` to use --copy.', file=sys.stderr)
+        else:
+            try:
+                pyperclip.copy(results[-1])
+                print('\n(Password copied to clipboard)')
+            except Exception as ex:
+                print(f'Failed to copy to clipboard: {ex}', file=sys.stderr)
+
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
